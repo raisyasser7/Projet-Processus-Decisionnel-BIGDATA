@@ -1,0 +1,7 @@
+.env
+data/raw/*.parquet
+data/lakehouse/
+__pycache__/
+*.pyc
+.pytest_cache/
+~$*

@@ -1,0 +1,146 @@
+name: taxi-decision
+
+x-pipeline-env: &pipeline-env
+  PIPELINE_PASSWORD: ${PIPELINE_PASSWORD}
+  PSEUDO_SECRET: ${PSEUDO_SECRET}
+  BATCH_MONTHS: "2025-01,2025-02,2025-03"
+  STREAM_MONTH: "2025-04"
+  MLFLOW_TRACKING_URI: http://mlflow:5000
+x-pipeline: &pipeline
+  image: taxi-pipeline:1.0
+  volumes:
+    - ./src:/opt/project/src:ro
+    - ./tests:/opt/project/tests:ro
+    - ./data/raw:/opt/project/data/raw:ro
+    - ./dags:/opt/airflow/dags:ro
+    - lakehouse:/lakehouse
+
+services:
+  postgres:
+    image: postgres:16.4-alpine
+    command: postgres -c wal_level=logical -c max_wal_size=2GB -c shared_buffers=128MB
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD}
+      SUPERSET_DB_PASSWORD: ${SUPERSET_DB_PASSWORD}
+      PIPELINE_PASSWORD: ${PIPELINE_PASSWORD}
+      DEBEZIUM_PASSWORD: ${DEBEZIUM_PASSWORD}
+      BI_READER_PASSWORD: ${BI_READER_PASSWORD}
+    volumes:
+      - ./docker/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d taxi"], interval: 3s, retries: 40 }
+    mem_limit: 600m
+
+  kafka:
+    image: apache/kafka:3.9.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx384m
+    volumes: [kafkadata:/var/lib/kafka/data]
+    healthcheck: { test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"], interval: 10s, timeout: 15s, retries: 20 }
+    mem_limit: 750m
+
+  connect:
+    image: quay.io/debezium/connect:3.2
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: taxi-connect
+      CONFIG_STORAGE_TOPIC: connect_configs
+      OFFSET_STORAGE_TOPIC: connect_offsets
+      STATUS_STORAGE_TOPIC: connect_status
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    depends_on: { kafka: { condition: service_healthy }, postgres: { condition: service_healthy } }
+    mem_limit: 900m
+
+  connect-init:
+    image: quay.io/debezium/connect:3.2
+    entrypoint: ["sh", "/register.sh"]
+    environment: { DEBEZIUM_PASSWORD: "${DEBEZIUM_PASSWORD}" }
+    volumes: [./docker/connect/register.sh:/register.sh:ro]
+    depends_on: [connect]
+
+  streaming:
+    <<: *pipeline
+    entrypoint: ["/opt/venv/bin/python", "/opt/project/src/streaming.py"]
+    environment: { <<: *pipeline-env, SPARK_MASTER: "local[3]" }
+    depends_on: { connect-init: { condition: service_completed_successfully } }
+    restart: on-failure
+    mem_limit: 1600m
+
+  replay:
+    <<: *pipeline
+    profiles: [tools]
+    entrypoint: ["/opt/venv/bin/python", "/opt/project/src/replay.py"]
+    environment: *pipeline-env
+
+  mlflow:
+    image: taxi-pipeline:1.0
+    entrypoint: ["/opt/venv/bin/mlflow", "server", "--host", "0.0.0.0", "--port", "5000", "--workers", "1",
+                 "--backend-store-uri", "sqlite:////mlflow/mlflow.db", "--artifacts-destination", "/mlflow/artifacts"]
+    volumes: [mlflow:/mlflow]
+    ports: ["127.0.0.1:15000:5000"]
+    mem_limit: 600m
+
+  airflow:
+    <<: *pipeline
+    build: { context: ., dockerfile: docker/pipeline/Dockerfile }
+    entrypoint: ["bash", "-c"]
+    command:
+      - |
+        airflow db migrate && airflow users create -u admin -p "$$AIRFLOW_ADMIN_PASSWORD" -r Admin -f Admin -l Taxi -e admin@example.com
+        airflow scheduler & exec airflow webserver
+    environment:
+      <<: *pipeline-env
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD}
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD}@postgres/airflow
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__PARALLELISM: 2
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY}
+      AIRFLOW__WEBSERVER__WORKERS: 1
+      SPARK_DRIVER_MEMORY: 1800m
+    ports: ["127.0.0.1:18080:8080"]
+    depends_on: { postgres: { condition: service_healthy } }
+    mem_limit: 3600m
+
+  superset:
+    image: taxi-superset:1.0
+    build: docker/superset
+    command: ["bash", "-c", "superset db upgrade && (superset fab create-admin --username admin --firstname Admin --lastname Taxi --email admin@example.com --password \"$$SUPERSET_ADMIN_PASSWORD\" || true) && superset init && exec gunicorn -b 0.0.0.0:8088 -w 1 --threads 8 --timeout 120 'superset.app:create_app()'"]
+    environment:
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY}
+      SUPERSET_DB_PASSWORD: ${SUPERSET_DB_PASSWORD}
+      SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD}
+      BI_READER_PASSWORD: ${BI_READER_PASSWORD}
+    volumes:
+      - ./docker/superset/superset_config.py:/app/pythonpath/superset_config.py:ro
+      - ./docker/superset/bootstrap.py:/app/bootstrap.py:ro
+    ports: ["127.0.0.1:18088:8088"]
+    depends_on: { postgres: { condition: service_healthy } }
+    mem_limit: 900m
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      BI_READER_PASSWORD: ${BI_READER_PASSWORD}
+    volumes:
+      - ./docker/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./docker/grafana/dashboards-provider:/etc/grafana/provisioning/dashboards:ro
+      - ./docker/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1:13000:3000"]
+    mem_limit: 250m
+
+volumes: { pgdata: {}, kafkadata: {}, lakehouse: {}, mlflow: {} }
