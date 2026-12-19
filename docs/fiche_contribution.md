@@ -1,9 +1,9 @@
 # Fiche de contribution individuelle
 
-À compléter par chaque membre avec ce qu'il a réellement fait.
+Projet encadré par Soukaina Gouraguine. Binôme : les trois rôles du cahier des charges sont répartis entre deux membres.
 
-| Rôle | Membre | Périmètre dans le dépôt | Contribution réelle | Part (%) |
-|---|---|---|---|---|
-| Ingestion, lakehouse et qualité | _à compléter_ | `docker/connect`, `docker/postgres`, `src/bronze.py`, `src/quality.py`, `src/silver.py`, `src/streaming.py`, `src/replay.py` | _à compléter_ | |
-| Analytics et ML | _à compléter_ | `src/gold.py`, `src/features.py`, `src/train.py`, `src/score.py`, `src/reconcile.py` | _à compléter_ | |
-| Orchestration, visualisation et gouvernance | _à compléter_ | `dags/`, `docker/superset`, `docker/grafana`, `src/catalog.py`, `src/gdpr_forget.py` | _à compléter_ | |
+| Membre | Rôle | Contribution | Fichiers |
+|---|---|---|---|
+| Yasser Rais | Ingestion, lakehouse et qualité ; gouvernance | Capture CDC avec Debezium et Kafka, couches Bronze et Silver, chemin temps réel, contrôles Great Expectations, sécurité, catalogue et RGPD | `docker/connect`, `docker/postgres`, `src/bronze.py`, `src/quality.py`, `src/silver.py`, `src/streaming.py`, `src/replay.py`, `src/catalog.py`, `src/gdpr_forget.py` |
+| Mohamed Amine Farih | Analytique et ML ; orchestration et visualisation | Cube Spark SQL, réconciliation, variables et modèles MLlib, suivi MLflow, DAG Airflow, dashboards Superset et Grafana | `src/gold.py`, `src/reconcile.py`, `src/features.py`, `src/train.py`, `src/score.py`, `dags/`, `docker/superset`, `docker/grafana` |
+| Les deux | Travail commun | Choix du sujet et de l'architecture, logique partagée, tests, rapport et présentation | `src/transform.py`, `src/common.py`, `tests/`, `docs/` |

@@ -1,5 +1,7 @@
 # Fiche de proposition
 
+Yasser Rais, Mohamed Amine Farih. Encadrement : Soukaina Gouraguine.
+
 **1. Titre et problème métier.** Prévision de la demande de taxis par zone et par heure, et tension offre/demande. Un exploitant de flotte doit savoir, une heure à l'avance, où envoyer ses chauffeurs disponibles.
 
 **2. Sources de données.**
@@ -17,4 +19,4 @@
 
 **5. Données personnelles et RGPD.** Table des chauffeurs (nom, e-mail, téléphone, licence, année de naissance). Mesures : minimisation, pseudonymisation à clé secrète, accès restreint, rétention Kafka de 24 h, procédure d'effacement.
 
-**6. Rôles et stack.** A : ingestion, lakehouse et qualité. B : analytics et ML. C : orchestration, visualisation et gouvernance. Stack : PostgreSQL, Debezium, Kafka, Spark, Delta Lake, Great Expectations, MLlib, MLflow, Airflow, Superset, Grafana, Docker Compose.
+**6. Rôles et stack.** Yasser Rais : ingestion, lakehouse, qualité et gouvernance. Mohamed Amine Farih : analytics, ML, orchestration et visualisation. Stack : PostgreSQL, Debezium, Kafka, Spark, Delta Lake, Great Expectations, MLlib, MLflow, Airflow, Superset, Grafana, Docker Compose.
