@@ -50,9 +50,12 @@ def process_trips(df, batch_id):
     good = (parsed.where("reject_reason IS NULL").dropDuplicates(["trip_id"])
             .drop("reject_reason", "__ts_ms").persist())
     silver = DeltaTable.forPath(spark, path("silver", "trips_stream"))
+    before = silver.history(1).first()["version"]
     (silver.alias("t").merge(good.alias("s"), "t.pickup_date = s.pickup_date AND t.trip_id = s.trip_id")
      .whenNotMatchedInsertAll().execute())
-    inserted = int(silver.history(1).select("operationMetrics").first()[0].get("numTargetRowsInserted", 0))
+    # Un MERGE sans nouvelle ligne peut ne créer aucune version : ne pas relire les métriques du batch précédent
+    last = silver.history(1).first()
+    inserted = int(last["operationMetrics"].get("numTargetRowsInserted", 0)) if last["version"] > before else 0
 
     # Recalcul complet des seules heures touchées : rejouer un micro-batch donne le même résultat
     hours = good.select("pickup_date", "pickup_hour").distinct()
